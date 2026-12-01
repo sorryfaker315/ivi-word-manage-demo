@@ -253,19 +253,67 @@ function render(view = ui.view) {
     }
   }
 }
+function showDialogResult(result) {
+  const dialog = el("dialog");
+  el("dialog-title").textContent = result.title;
+  const icon = document.createElement("span");
+  icon.className = "dialog-result-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = "✓";
+  const message = document.createElement("p");
+  message.textContent = result.message;
+  const panel = document.createElement("div");
+  panel.className = "dialog-result";
+  panel.setAttribute("role", "status");
+  panel.append(icon, message);
+  el("dialog-body").replaceChildren(panel);
+  dialog.querySelector(".cancel").hidden = true;
+  const done = el("dialog-submit");
+  done.textContent = "完成";
+  el("dialog-form").onsubmit = (event) => {
+    event.preventDefault();
+    dialog.close();
+  };
+  done.focus();
+}
+
 function modal(title, body, submit, callback) {
+  const dialog = el("dialog");
+  const form = el("dialog-form");
+  const submitButton = el("dialog-submit");
+  const controls = [...dialog.querySelectorAll("footer button, .close")];
+  const errorBox = el("dialog-error");
+  dialog.querySelector(".cancel").hidden = false;
   el("dialog-title").textContent = title;
   el("dialog-body").innerHTML = body;
-  el("dialog-submit").textContent = submit;
-  el("dialog-form").onsubmit = async (event) => {
+  submitButton.textContent = submit;
+  errorBox.hidden = true;
+  errorBox.textContent = "";
+  form.onsubmit = async (event) => {
     event.preventDefault();
+    if (submitButton.disabled) return;
+    const values = new FormData(form);
+    for (const button of controls) button.disabled = true;
+    submitButton.textContent = "正在处理…";
+    dialog.setAttribute("aria-busy", "true");
+    errorBox.hidden = true;
+    let result;
     try {
-      await callback(new FormData(event.currentTarget));
-      el("dialog").close();
-      render();
-    } catch (error) { notice(error.message); }
+      result = await callback(values);
+    } catch (error) {
+      errorBox.textContent = error.message || "操作失败，请重试。";
+      errorBox.hidden = false;
+      return;
+    } finally {
+      for (const button of controls) button.disabled = false;
+      submitButton.textContent = submit;
+      dialog.removeAttribute("aria-busy");
+    }
+    if (!result) dialog.close();
+    render();
+    if (result) showDialogResult(result);
   };
-  el("dialog").showModal();
+  dialog.showModal();
 }
 function draftChange(data, rows, base = data.draft.base) {
   registerModules(data, rows);
@@ -286,8 +334,8 @@ function showPublish() {
   const draft = state.draft;
   const base = versionOf(draft.base)?.rows ?? [];
   const changes = diff({rows:base}, draft);
-  modal("发布词库版本", `<p class="help">基于版本 ${esc(draft.base ?? "Excel 导入")} · ${changes.length} 项变更。发布后生成可独立下载的只读快照。</p>
-    ${field("版本号",'<input name="version" required placeholder="例如 V10.1 或 V9.7.1">')}`, "发布版本", async (form) => {
+  modal("确认发布版本", `<p class="help">基于版本 ${esc(draft.base ?? "Excel 导入")} · ${changes.length} 项变更。发布后生成可独立下载的只读快照。</p>
+    ${field("版本号",'<input name="version" required placeholder="例如 V10.1 或 V9.7.1">')}`, "确认发布", async (form) => {
     const version = form.get("version").trim().toUpperCase();
     if (!/^V\d+\.\d+(?:\.\d+)?$/.test(version)) throw new Error("版本号格式应类似 V10.1 或 V9.7.1。");
     await write((data) => {
@@ -300,7 +348,7 @@ function showPublish() {
     });
     ui.target = version;
     ui.view = "versions";
-    notice("已发布 " + version);
+    return { title: "发布成功", message: version + " 已发布，共 " + draft.rows.length + " 条文言。可在「版本管理」查看或下载此版本。" };
   });
 }
 async function copy(text) {
@@ -334,9 +382,10 @@ function importDraft() {
   if (!ui.file) return;
   const file = ui.file;
   const token = state.draft.token;
-  modal("应用 Excel 到工作版本", `<p class="help">${esc(file.name)} · ${file.rows.length} 条。应用后将替换当前工作版本内容。</p>`, "应用到工作版本", async () => {
+  modal("确认导入 Excel", `<p class="help">${esc(file.name)} · ${file.rows.length} 条。应用后将替换当前工作版本内容。</p>`, "确认导入", async () => {
     await write((data) => { requireUnchanged(data,token); draftChange(data,file.rows,null); return "导入 " + file.rows.length + " 条文言到工作版本"; });
-    ui.file = null; ui.view = "work"; ui.row = null; ui.module = ""; ui.search = "";
+    ui.file = null; ui.view = "work"; ui.row = null; ui.module = ""; ui.search = ""; ui.page = 0;
+    return { title: "导入成功", message: "已将 " + file.name + " 中的 " + file.rows.length + " 条文言应用到工作版本。" };
   });
 }
 const commands = {
@@ -434,6 +483,9 @@ el("content").addEventListener("submit",async (event) => {
     render();
     notice("已保存");
   } catch (error) { notice(error.message); }
+});
+el("dialog").addEventListener("cancel", (event) => {
+  if (el("dialog").getAttribute("aria-busy") === "true") event.preventDefault();
 });
 el("dialog").querySelectorAll(".close,.cancel").forEach((button) => button.onclick = () => el("dialog").close());
 async function openWorkspace() {

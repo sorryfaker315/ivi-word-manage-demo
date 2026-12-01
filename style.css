@@ -48,3 +48,8 @@ h2, .brand strong { font-weight: 600; }
 #sign-in-form { margin-top: 18px; }
 #session-label { max-width: min(52vw, 360px); overflow: hidden; text-overflow: ellipsis; }
 .top { flex-wrap: wrap; }
+
+.dialog-error { margin: 0 17px 14px; padding: 9px 12px; border-radius: 8px; color: #8b2424; background: #fff2f1; line-height: 1.5; }
+.dialog-result { display: flex; align-items: flex-start; gap: 12px; padding: 3px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.dialog-result-icon { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 50%; background: #e6f4ed; color: #25634a; font-weight: 700; }
+.dialog-result p { min-width: 0; padding-top: 2px; }
