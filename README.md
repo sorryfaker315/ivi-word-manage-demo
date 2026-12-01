@@ -1,10 +1,10 @@
 # 文言管理平台 Demo
 
-蓝白主题的车机文言工作台。打开后即可查询随附虚拟测试表第二个工作表 Master_DB 的 1,000 条文言。
+蓝白主题的车机文言工作台。使用 Supabase 登录后可查询共享的合成演示文言。
 
 ## 打开和发布
 
-双击 index.html 即可试用。发布到 GitHub Pages 时，上传 index.html、style.css、seed-data.js、workbook.js、app.js、pateo-logo.png、noto-sans-sc.woff2、NotoSansSC-OFL.txt、README.md 和 .gitignore，保持在同一层。页面会加载从虚拟样表第二个工作表生成的 seed-data.js。
+先在 Supabase 执行初始化 SQL 并授权账号，再将本目录网页文件上传至 GitHub Pages。页面新增 supabase-backend.js，seed-data.js 仅含 Master_DB 表头结构。
 
 ## 从哪里开始
 
@@ -21,4 +21,6 @@
 
 ## 数据保存
 
-此版将工作版本、发布和操作记录保存在当前网站的浏览器本地数据库中。上一版 Demo 的浏览器数据与这次导入的标准模板各自保存。GitHub 只放演示文件，正式词库只能通过受控环境使用。
+工作版本、模块、发布快照、分支和操作记录保存在 Supabase。使用授权账号登录后可跨浏览器查看，点击「刷新工作区」读取同事的最新更新。旧浏览器里的本地工作区不会自动写入服务器。
+
+演示只使用合成数据。Excel 导入确认后会将文言提交到共享工作区，请仅使用合成样表。

@@ -3,11 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src https://wfczrmdlodtdatffrkne.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
   <meta name="description" content="使用合成数据演示车机文言的维护、版本发布与分支交付。">
   <title>文言管理平台 · Demo</title>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./seed-data.js"></script>
   <script defer src="./workbook.js"></script>
+  <script defer src="./supabase-backend.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
@@ -26,10 +28,21 @@
     <div class="rail-note"><span></span> Demo · 合成数据</div>
   </aside>
   <main id="main" tabindex="-1">
-    <header class="top"><span>Virtual IVI <b>/</b> <span id="breadcrumb"></span></span><span class="tag">浏览器本地演示</span></header>
+    <header class="top"><span>Virtual IVI <b>/</b> <span id="breadcrumb"></span></span><div class="actions" id="session-actions" hidden><span class="tag" id="session-label"></span><button type="button" id="refresh-workspace">刷新工作区</button><button type="button" id="sign-out">退出</button></div></header>
     <div class="content" id="content"><p class="empty">正在加载文言库…</p></div>
     <p id="notice" role="status" aria-live="polite"></p>
   </main>
+  <template id="sign-in-template">
+    <section class="panel sign-in-panel"><div class="panel-body">
+      <h1>登录文言管理平台</h1><p class="help">使用维护者分配的邮箱和密码登录共享演示工作区。</p>
+      <form id="sign-in-form">
+        <label class="field"><span>邮箱</span><input name="email" type="email" autocomplete="username" required></label>
+        <label class="field"><span>密码</span><input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="primary">登录</button>
+        <p id="sign-in-status" class="help" role="status"></p>
+      </form>
+    </div></section>
+  </template>
   <dialog id="dialog" aria-labelledby="dialog-title"><form id="dialog-form">
     <header><h2 id="dialog-title"></h2><button type="button" class="close" aria-label="关闭">×</button></header>
     <div id="dialog-body"></div>

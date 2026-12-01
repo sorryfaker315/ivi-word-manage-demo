@@ -2,37 +2,10 @@
 
 const preferredLanguages = { zh: "简体中文", en: "English US", ko: "한국어", de: "Deutsch" };
 const languages = Object.fromEntries(rowFields.slice(2).map((field, index) => [field, preferredLanguages[field] ?? columns[index + 2]]));
-const historicalRows = [
-  ["DEMO_SYS_0001","Settings","显示亮度","Display brightness","화면 밝기","Displayhelligkeit"],
-  ["DEMO_SYS_0002","Settings","恢复默认设置","Restore defaults","기본값 복원","Standardeinstellungen wiederherstellen"],
-  ["DEMO_PARK_0001","Parking","请留意周围环境","Check your surroundings","주변을 확인하세요","Achten Sie auf Ihre Umgebung"],
-  ["DEMO_PARK_0002","Parking","停车辅助待命","Parking assist ready","주차 보조 준비","Parkassistent bereit"],
-  ["DEMO_MEDIA_0001","Media","连接音频设备","Connect an audio device","오디오 기기를 연결하세요","Audiogerät verbinden"],
-  ["DEMO_MEDIA_0002","Media","播放已暂停","Playback paused","재생 일시 중지","Wiedergabe angehalten"],
-  ["DEMO_OTA_0001","OTA","更新将在 %s 分钟后开始","Update starts in %s minutes","%s분 후 업데이트를 시작합니다","Update startet in %s Minuten"],
-  ["DEMO_OTA_0002","OTA","查看更新说明","View release notes","업데이트 안내 보기","Versionshinweise anzeigen"],
-  ["DEMO_SYS_0002","Maintenance","重置维护提醒","Reset maintenance reminder","정비 알림 초기화","Wartungserinnerung zurücksetzen"],
-];
-const storageKey = "virtual-ivi-master-db-v2";
-const versions = ["V9.7", "V9.8", "V9.9", "V10.0"];
 const tabs = { work: "文言工作台", modules: "模块明细", versions: "版本管理", branches: "分支交付", transfer: "导入导出", activity: "操作记录", guide: "使用说明" };
 const ui = { view: "work", search: "", module: "", lang: "en", row: null, base: "V10.0", page: 0, target: "V10.0", file: null };
 const el = (id) => document.getElementById(id);
 const clone = (value) => structuredClone(value);
-function seed() {
-  const rows = historicalRows.map(([id,module,zh,en,ko,de], i) => ({ key: "demo-" + (i + 1), id, module, zh, en, ko, de }));
-  const snapshots = versions.map((version, i) => {
-    const data = i === 3 ? makeTemplateRows(seedRows) : clone(rows.slice(0, [7,8,8][i])).map((row) => ({ ...emptyLanguages(), ...row }));
-    if (i < 3) data[2].en = "Check the area around the vehicle";
-    if (i === 0) data[0].en = "Screen brightness";
-    return { version, parent: versions[i-1] ?? null, rows: data, at: new Date(Date.UTC(2026, 10, 15 + i * 3)).toISOString() };
-  });
-  return {
-    releases: snapshots, draft: { base: "V10.0", revision: 0, token: "initial", rows: clone(snapshots.at(-1).rows) },
-    branches: [{ name: "Legacy", bound: "V9.7", note: "旧平台维护" }, { name: "Maintenance", bound: "V9.9", note: "量产维护" }, { name: "Development", bound: "V10.0", note: "开发验证" }],
-    log: [{ action: "导入虚拟测试表 Master_DB · " + seedRows.length + " 条", at: "2026-12-01T06:00:00Z" }],
-  };
-}
 const moduleFields = {
   customer: "客户负责人", product: "产品经理", hmi: "HMI", developer: "开发", qa: "测试", repository: "文言代码仓库路径",
 };
@@ -47,37 +20,27 @@ function registerModules(data, rows) {
   }
 }
 let state;
-let db;
-function openStorage() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(storageKey, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore("workspace");
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-function write(update) {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction("workspace", "readwrite");
-    const store = tx.objectStore("workspace");
-    const request = store.get("current");
-    let latest;
-    let failure;
-    request.onsuccess = () => {
-      try {
-        latest = request.result ?? seed();
-        if (!latest.modules) registerModules(latest, latest.draft.rows);
-        const entry = update(latest);
-        if (entry) latest.log.unshift({ action: entry, at: new Date().toISOString() });
-        store.put(latest, "current");
-      } catch (error) {
-        failure = error;
-        tx.abort();
-      }
-    };
-    tx.oncomplete = () => { state = latest; resolve(); };
-    tx.onabort = () => reject(failure ?? tx.error ?? new Error("工作区保存失败。"));
-  });
+let activeRole;
+const roleLabels = { reader: "查询", editor: "编辑", manager: "维护" };
+
+async function write(update) {
+  const user = sharedBackend.user();
+  const latest = await sharedBackend.load();
+  const document = latest.document;
+  const entry = update(document);
+  if (!entry) return;
+  if (sharedBackend.user()?.id !== user?.id) throw new Error("当前会话已结束。");
+  try {
+    const saved = await sharedBackend.save(latest.revision, document, entry);
+    if (sharedBackend.user()?.id !== user?.id) throw new Error("当前会话已结束。");
+    state = saved.document;
+  } catch (error) {
+    if (error.status === 409 || error.code === "PT409") {
+      throw new Error("其他用户刚刚保存了更改。请保留当前输入，刷新工作区后再核对保存。");
+    }
+    if (error.status === 403) throw new Error("当前账号没有执行该更改的权限。");
+    throw error;
+  }
 }
 let noticeTimer;
 function notice(message) {
@@ -179,7 +142,7 @@ function branchView() {
     + `<section class="panel">${table(["软件分支", "当前绑定", "交付"],state.branches.map((branch) => `<tr><td><strong>${esc(branch.name)}</strong><small>${esc(branch.note)}</small></td><td>${status(branch.bound)}<small>${versionOf(branch.bound).rows.length} 条文言</small></td><td><div class="actions">${action("切换版本","bind",branch.name)}${action("下载 Excel","branch-export",branch.name,"primary")}</div></td></tr>`).join(""))}</section>`;
 }
 function transferView() {
-  return heading("导入导出", "下载指定版本样表，或把符合演示格式的 Excel 校验后导入工作版本。")
+  return heading("导入导出", "下载指定版本样表。导入时请使用符合模板的合成 Excel。")
     + `<div class="subgrid"><section class="panel"><header class="panel-title"><h2>导入 Excel</h2></header><div class="panel-body">
     <p class="help">演示表要求工作表命名为 Master_DB，第一行按模板填写 ID、模块和 54 个语种列。可先下载空白模板。</p><input type="file" class="file" id="import-file" aria-label="选择 Excel 文件" accept=".xlsx">
     <p id="import-info" class="help">${ui.file ? esc(ui.file.name) + " · " + ui.file.rows.length + " 条" : ""}</p>
@@ -187,8 +150,8 @@ function transferView() {
     <section class="panel"><header class="panel-title"><h2>导出已发布版本</h2></header><div class="panel-body">${action("下载空白模板","template") } ${action("导出当前工作版本","export-draft")} ${field("词库版本",`<select id="export-version">${versionOptions(state.releases.at(-1).version)}</select>`)}<div class="actions">${action("下载 Excel","export-selected","","primary")}</div></div></section></div>`;
 }
 function activityView() {
-  return heading("操作记录","查看本浏览器内的工作版本、发布与分支变更。")
-    + `<section class="panel">${table(["时间","操作"],state.log.map((item) => `<tr><td>${esc(time(item.at))}</td><td class="diff-text">${esc(item.action)}</td></tr>`).join(""))}</section>`;
+  return heading("操作记录","查看共享工作区中的修改、发布与分支变更。会显示操作账号与服务端时间。")
+    + `<section class="panel">${table(["时间","操作人","操作"],state.log.map((item) => `<tr><td>${esc(time(item.at))}</td><td>${esc(item.actor ?? "系统")}</td><td class="diff-text">${esc(item.action)}</td></tr>`).join(""))}</section>`;
 }
 function moduleView() {
   const usage = new Map();
@@ -252,6 +215,7 @@ function removeModule(id) {
 }
 function guideView() {
   const lessons = [
+    ["登录共享工作区", "打开网页，输入维护者分配的邮箱和密码。登录后就可以看到共享测试词库。只需要查询时，用查询账号登录即可。"],
     ["查找一条文言", "点击左边的「文言工作台」。在搜索框输入一段文字或 ID，结果会出现在下面。点击结果中的 ID，右边就能看到这条文言。可以用模块下拉框缩小范围。"],
     ["管理模块与责任人", "点击「模块明细」后选择「新增模块」，填写模块名称、相关责任人和仓库路径。以后新增文言时，从功能模块下拉框选择这里的模块。已有模块可编辑或删除。"],
     ["修改译文", "在右侧找到要改的语种，直接改输入框里的字。其他语种在「展开其他 52 个语种」里。改完点「保存修改」，保存的是工作版本。"],
@@ -259,7 +223,7 @@ function guideView() {
     ["发布文言版本", "确认工作版本改对后，点「发布版本」，输入还没用过的版本号，例如 V10.1，再确认。发布后可在「版本管理」点「查看」或「下载 Excel」。"],
     ["把版本给开发分支", "进入「分支交付」，找到开发同事给你的分支名称。先点「切换版本」，选好要交付的版本并保存，再点同一行的「下载 Excel」。"],
     ["修复旧版本", "进入「版本管理」，找到旧版本并点「基于此版编辑」。确认替换当前工作版本后，只改需要修复的文言，再以新编号发布，例如 V9.7.1，最后给对应分支切换版本。"],
-    ["下次接着用", "用同一台电脑和同一个浏览器打开原网址。工作版本和发布记录保存在浏览器里，其他人各有自己的数据。需要交接时，下载 Excel 再转交。"],
+    ["查看同事的更新", "用获准的账号打开任意设备上的原网址。点右上角「刷新工作区」就能查看同事最新保存的内容。若刷新前正在编辑，先保存或复制自己的输入。"],
   ];
   return heading("使用说明", "第一次使用，可以从查找一条文言开始。")
     + `<ol class="guide-steps">${lessons.map(([title,copy]) => `<li class="panel"><h2>${title}</h2><p>${copy}</p></li>`).join("")}</ol>`;
@@ -272,7 +236,22 @@ function render(view = ui.view) {
     else button.removeAttribute("aria-current");
   });
   el("breadcrumb").textContent = tabs[view];
+  if (!state) return;
   el("content").innerHTML = renderers[view]();
+  const editActions = ["add", "remove", "add-module", "edit-module", "remove-module", "fork", "import"];
+  const managerActions = ["publish", "bind", "new-branch"];
+  for (const button of el("content").querySelectorAll("[data-action]")) {
+    if ((activeRole === "reader" && editActions.includes(button.dataset.action))
+      || (activeRole !== "manager" && managerActions.includes(button.dataset.action))) button.disabled = true;
+  }
+  if (activeRole === "reader") {
+    if (el("import-file")) el("import-file").disabled = true;
+    if (el("edit-row")) {
+      for (const field of el("edit-row").querySelectorAll("textarea")) field.readOnly = true;
+      el("edit-row").elements.module.disabled = true;
+      el("edit-row").querySelector('button[type="submit"]').disabled = true;
+    }
+  }
 }
 function modal(title, body, submit, callback) {
   el("dialog-title").textContent = title;
@@ -293,7 +272,7 @@ function draftChange(data, rows, base = data.draft.base) {
   data.draft = { base, rows, revision: data.draft.revision + 1, token: crypto.randomUUID() };
 }
 function requireUnchanged(data, token) {
-  if (data.draft.token !== token) throw new Error("工作版本已在另一标签页更新。请重新打开条目后再修改。");
+  if (data.draft.token !== token) throw new Error("工作版本已被其他人更新。请先保留输入，再刷新工作区核对。");
 }
 function placeholders(text) {
   return (text.match(/%(?:\d+\$)?[sdif]|\{[A-Za-z0-9_]+\}/g) ?? []).sort().join(" ");
@@ -431,7 +410,7 @@ el("content").addEventListener("change", async (event) => {
       if (event.target.files[0] !== file || !info.isConnected) return;
       ui.file = {name:file.name, rows};
       info.textContent = "校验通过 · " + rows.length + " 条。";
-      apply.disabled = false;
+      apply.disabled = activeRole === "reader";
     } catch (error) { if (info.isConnected && event.target.files[0] === file) info.textContent = error.message; }
   }
 });
@@ -457,13 +436,65 @@ el("content").addEventListener("submit",async (event) => {
   } catch (error) { notice(error.message); }
 });
 el("dialog").querySelectorAll(".close,.cancel").forEach((button) => button.onclick = () => el("dialog").close());
-(async () => {
+async function openWorkspace() {
+  const userId = sharedBackend.user()?.id;
+  const shared = await sharedBackend.load();
+  if (sharedBackend.user()?.id !== userId) return;
+  state = shared.document;
+  activeRole = shared.role;
+  el("session-actions").hidden = false;
+  el("session-label").textContent = (shared.user.email ?? "") + " · " + roleLabels[activeRole];
+  render();
+}
+
+function showSignIn(message = "") {
+  state = undefined;
+  activeRole = undefined;
+  el("session-actions").hidden = true;
+  el("breadcrumb").textContent = "登录";
+  el("content").replaceChildren(el("sign-in-template").content.cloneNode(true));
+  el("sign-in-status").textContent = message;
+  el("sign-in-form").onsubmit = async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const submit = form.querySelector("button");
+    if (submit.disabled) return;
+    submit.disabled = true;
+    const data = new FormData(form);
+    const status = el("sign-in-status");
+    status.textContent = "正在登录…";
+    try {
+      await sharedBackend.signIn(data.get("email").trim(), data.get("password"));
+      await openWorkspace();
+    } catch (error) {
+      await sharedBackend.signOut().catch(() => {});
+      status.textContent = error.status === 400 ? "邮箱或密码错误，或账号尚未启用。" : error.message;
+    } finally {
+      form.elements.password.value = "";
+      submit.disabled = false;
+    }
+  };
+}
+
+el("refresh-workspace").onclick = async () => {
   try {
-    db = await openStorage();
-    await write(() => {});
-    render();
+    await openWorkspace();
+    notice("已加载最新工作区。");
   } catch (error) {
-    el("content").textContent = "无法加载工作区。请使用允许本机存储的浏览器。";
-    notice(error.message);
+    if (error.status === 401 || !sharedBackend.user()) showSignIn("会话已过期，请重新登录。");
+    else notice(error.message);
+  }
+};
+el("sign-out").onclick = async () => {
+  if (el("dialog").open) el("dialog").close();
+  showSignIn();
+  await sharedBackend.signOut().catch(() => {});
+};
+(async () => {
+  if (!sharedBackend.user()) { showSignIn(); return; }
+  try { await openWorkspace(); }
+  catch (error) {
+    await sharedBackend.signOut().catch(() => {});
+    showSignIn(error.message);
   }
 })();
