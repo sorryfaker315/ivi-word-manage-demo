@@ -1,0 +1,9 @@
+*.xlsx
+*.xlsm
+*.sqlite
+*.sqlite3
+.env
+.env.*
+data/
+uploads/
+.vscode/
