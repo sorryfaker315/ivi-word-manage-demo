@@ -4,27 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="使用合成数据演示车机文言的维护、版本发布与分支交付。">
-  <title>车机文言管理 · Virtual IVI</title>
+  <title>文言管理平台 · Demo</title>
   <link rel="stylesheet" href="./style.css">
+  <script defer src="./seed-data.js"></script>
   <script defer src="./workbook.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到工作区</a>
   <aside class="rail">
-    <div class="brand"><span class="brand-icon" aria-hidden="true">文</span><div><strong>文言管理</strong><small>Virtual IVI</small></div></div>
+    <div class="brand"><span class="brand-icon"><img src="./pateo-logo.png" alt="PATEO"></span><div><strong>文言管理平台</strong><small>Virtual IVI</small></div></div>
     <nav aria-label="工作区">
       <button data-view="work"><span aria-hidden="true">▤</span> 文言工作台</button>
+      <button data-view="modules"><span aria-hidden="true">▦</span> 模块明细</button>
       <button data-view="versions"><span aria-hidden="true">◈</span> 版本管理</button>
       <button data-view="branches"><span aria-hidden="true">⑂</span> 分支交付</button>
       <button data-view="transfer"><span aria-hidden="true">↕</span> 导入导出</button>
       <button data-view="activity"><span aria-hidden="true">◷</span> 操作记录</button>
+      <button data-view="guide"><span aria-hidden="true">?</span> 使用说明</button>
     </nav>
     <div class="rail-note"><span></span> Demo · 合成数据</div>
   </aside>
   <main id="main" tabindex="-1">
     <header class="top"><span>Virtual IVI <b>/</b> <span id="breadcrumb"></span></span><span class="tag">浏览器本地演示</span></header>
-    <div class="content" id="content"></div>
+    <div class="content" id="content"><p class="empty">正在加载文言库…</p></div>
     <p id="notice" role="status" aria-live="polite"></p>
   </main>
   <dialog id="dialog" aria-labelledby="dialog-title"><form id="dialog-form">

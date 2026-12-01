@@ -1,7 +1,30 @@
 "use strict";
 
-const columns = ["Record Key","String ID","Module","Chinese","English","Korean","German"];
-const rowFields = ["key","id","module","zh","en","ko","de"];
+const languageKeys = new Map([
+  ["Chinese (Simplified, China)", "zh"], ["English US", "en"], ["Korean", "ko"], ["German", "de"],
+]);
+const rowFields = ["id", "module", ...columns.slice(2).map((label) => languageKeys.get(label) ?? label)];
+
+function emptyLanguages() {
+  return Object.fromEntries(rowFields.slice(2).map((field) => [field, ""]));
+}
+function makeTemplateRows(data) {
+  const occurrences = new Map();
+  return data.map((values) => {
+    const row = Object.fromEntries(rowFields.map((field, index) => [field, values[index] ?? ""]));
+    const signature = JSON.stringify([row.id, row.module]);
+    const occurrence = (occurrences.get(signature) ?? 0) + 1;
+    occurrences.set(signature, occurrence);
+    return { key: JSON.stringify([row.id, row.module, occurrence]), ...row };
+  });
+}
+function columnName(index) {
+  let letter = "";
+  for (let number = index + 1; number > 0; number = Math.floor((number - 1) / 26)) {
+    letter = String.fromCharCode(65 + (number - 1) % 26) + letter;
+  }
+  return letter;
+}
 const spreadsheetNS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 const relNS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 const packageNS = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -46,16 +69,16 @@ function createWorkbook(rows) {
   const data = [columns,...rows.map((row) => rowFields.map((field) => row[field]))];
   const sheet = data.map((row,i) => {
     const number = i + 1;
-    return '<row r="' + number + '">' + row.map((value,j) => '<c r="' + String.fromCharCode(65+j) + number
+    return '<row r="' + number + '">' + row.map((value,j) => '<c r="' + columnName(j) + number
       + '" t="inlineStr"><is><t xml:space="preserve">' + escapeXml(value) + '</t></is></c>').join("") + '</row>';
   }).join("");
   const link = (id, type, target) => '<Relationship Id="' + id + '" Type="' + relNS + "/" + type + '" Target="' + target + '"/>';
   return makeZip({
     "[Content_Types].xml": xmlStart + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
     "_rels/.rels": xmlStart + '<Relationships xmlns="' + packageNS + '">' + link("rId1","officeDocument","xl/workbook.xml") + '</Relationships>',
-    "xl/workbook.xml": xmlStart + '<workbook xmlns="' + spreadsheetNS + '" xmlns:r="' + relNS + '"><sheets><sheet name="Strings" sheetId="1" r:id="rId1"/></sheets></workbook>',
+    "xl/workbook.xml": xmlStart + '<workbook xmlns="' + spreadsheetNS + '" xmlns:r="' + relNS + '"><sheets><sheet name="Master_DB" sheetId="1" r:id="rId1"/></sheets></workbook>',
     "xl/_rels/workbook.xml.rels": xmlStart + '<Relationships xmlns="' + packageNS + '">' + link("rId1","worksheet","worksheets/sheet1.xml") + '</Relationships>',
-    "xl/worksheets/sheet1.xml": xmlStart + '<worksheet xmlns="' + spreadsheetNS + '"><sheetData>' + sheet + '</sheetData></worksheet>',
+    "xl/worksheets/sheet1.xml": xmlStart + '<worksheet xmlns="' + spreadsheetNS + '"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="1" width="24" customWidth="1"/><col min="2" max="2" width="21" customWidth="1"/><col min="3" max="56" width="34" customWidth="1"/></cols><sheetData>' + sheet + '</sheetData></worksheet>',
   });
 }
 
@@ -71,19 +94,19 @@ function downloadWorkbook(release, branch = "") {
 }
 
 async function readDemoWorkbook(file) {
-  if (!/\.xlsx$/i.test(file.name) || file.size > 5 * 1024 * 1024) throw new Error("请选择不超过 5 MB 的演示 .xlsx 文件。");
+  if (!/\.xlsx$/i.test(file.name) || file.size > 15 * 1024 * 1024) throw new Error("请选择不超过 15 MB 的 .xlsx 文件。");
   const open = await openWorkbookZip(file);
   async function xml(path) {
     const source = await new Response(await open(path)).text();
-    if (source.length > 8 * 1024 * 1024 || /<!DOCTYPE/i.test(source)) throw new Error("Excel 数据超过演示解析范围。");
+    if (source.length > 32 * 1024 * 1024 || /<!DOCTYPE/i.test(source)) throw new Error("Excel 数据超过演示解析范围。");
     const doc = new DOMParser().parseFromString(source,"application/xml");
     if (doc.querySelector("parsererror")) throw new Error("读取 Excel 内容失败。");
     return doc;
   }
   const workbook = await xml("xl/workbook.xml");
   const links = [...(await xml("xl/_rels/workbook.xml.rels")).getElementsByTagNameNS("*","Relationship")];
-  const sheet = [...workbook.getElementsByTagNameNS("*","sheet")].find((element) => element.getAttribute("name") === "Strings");
-  if (!sheet) throw new Error("缺少 Strings 工作表，请先下载演示样表。");
+  const sheet = [...workbook.getElementsByTagNameNS("*","sheet")].find((element) => element.getAttribute("name") === "Master_DB");
+  if (!sheet) throw new Error("缺少 Master_DB 工作表，请使用标准模板。");
   const sheetLink = links.find((link) => link.getAttribute("Id") === sheet.getAttributeNS(relNS,"id"));
   function part(link) {
     const target = link?.getAttribute("Target");
@@ -100,25 +123,26 @@ async function readDemoWorkbook(file) {
     if (cell.getElementsByTagNameNS("*","f").length) throw new Error("演示导入只接受纯文本单元格。");
     return [cell.getAttribute("r").replace(/\d+$/,""), kind === "inlineStr" ? fragments(cell) : kind === "s" ? shared[Number(value)] ?? "" : value];
   }));
-  if (!sheetRows.length || sheetRows.length > 751) throw new Error("演示支持 1 至 750 条文言。");
-  const headers = new Map([...cells(sheetRows.shift())].map(([column,value]) => [value.trim(),column]));
-  const missing = columns.slice(1).filter((name) => !headers.has(name));
-  if (missing.length) throw new Error("缺少列 " + missing.join("、"));
-  const keys = new Set();
+  if (!sheetRows.length || sheetRows.length > 10001) throw new Error("请使用含 1 至 10,000 条文言的标准表。");
+  const headings = cells(sheetRows.shift());
+  const expected = columns.map((_, index) => columnName(index));
+  const mismatch = columns.findIndex((label, index) => headings.get(expected[index]) !== label);
+  if (mismatch >= 0) {
+    throw new Error("第 " + expected[mismatch] + " 列应为「" + columns[mismatch] + "」，请核对模板。");
+  }
+  if ([...headings].some(([column, label]) => label && !expected.includes(column))) {
+    throw new Error("模板只包含 56 列，请移除多出的表头。");
+  }
   const data = [];
   for (const row of sheetRows) {
     const values = cells(row);
-    const item = Object.fromEntries(rowFields.map((field,i) => [field,(values.get(headers.get(columns[i])) ?? "").trim()]));
-    if (!Object.values(item).some(Boolean)) continue;
-    if (!item.id || !item.module || !item.zh) throw new Error("第 " + row.getAttribute("r") + " 行缺少 ID、模块或中文源文。");
-    if (!item.key) item.key = crypto.randomUUID();
-    if (keys.has(item.key)) throw new Error("记录键重复。");
-    keys.add(item.key);
-    validateText(item);
-    data.push(item);
+    const ordered = expected.map((column) => values.get(column) ?? "");
+    if (!ordered.some(Boolean)) continue;
+    if (!ordered[0].trim()) throw new Error("第 " + row.getAttribute("r") + " 行缺少 ID。");
+    data.push(ordered);
   }
-  if (!data.length) throw new Error("Strings 工作表没有可导入记录。");
-  return data;
+  if (!data.length) throw new Error("Master_DB 工作表没有可导入记录。");
+  return makeTemplateRows(data);
 }
 
 async function openWorkbookZip(file) {
